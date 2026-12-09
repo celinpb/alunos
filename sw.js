@@ -6,8 +6,12 @@
 
    A CADA PUBLICAÇÃO, mude VERSAO abaixo (e a versão em config.js): é assim
    que os celulares descobrem que há uma versão nova.
+
+   Etapa 40: a versão nova entra sozinha (sem esperar o aluno tocar em
+   "Atualizar") e os arquivos são baixados direto do servidor, sem passar
+   pelo cache do navegador (senão a versão nova podia guardar arquivos velhos).
    ============================================================================= */
-var VERSAO = 'portal-v1.3.0';
+var VERSAO = 'portal-v1.4.0';
 var ARQUIVOS = [
   './',
   'index.html',
@@ -26,7 +30,11 @@ var ARQUIVOS = [
 ];
 
 self.addEventListener('install', function (e) {
-  e.waitUntil(caches.open(VERSAO).then(function (c) { return c.addAll(ARQUIVOS); }));
+  e.waitUntil(
+    caches.open(VERSAO).then(function (c) {
+      return c.addAll(ARQUIVOS.map(function (u) { return new Request(u, { cache: 'reload' }); }));
+    }).then(function () { return self.skipWaiting(); })
+  );
 });
 
 self.addEventListener('activate', function (e) {
@@ -37,6 +45,7 @@ self.addEventListener('activate', function (e) {
   );
 });
 
+// Mantido para versões antigas do app.js que ainda pedem a troca manualmente.
 self.addEventListener('message', function (e) {
   if (e.data && e.data.tipo === 'ATUALIZAR') self.skipWaiting();
 });
