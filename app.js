@@ -3,6 +3,14 @@
    Identificação, chamada à função de consulta, cache no aparelho e telas.
    Todo texto vindo do servidor entra na página como TEXTO (textContent),
    nunca como HTML.
+
+   Etapa 40 (09/12/2026):
+   - Dados guardados vencidos NÃO aparecem: com internet, o aluno vai direto
+     para a tela de entrada (código já preenchido) e precisa digitar a data de
+     nascimento. Sem internet, vê os dados guardados com a data deles.
+   - A checagem também roda quando o app volta do segundo plano.
+   - Versão nova do portal entra sozinha e a página recarrega (se o aluno não
+     estiver digitando nada).
    ============================================================================= */
 (function () {
   'use strict';
@@ -16,9 +24,14 @@
   // Rematrícula: função vizinha da consulta (mesmo projeto Supabase).
   var REMAT_URL = CFG.rematriculaUrl || String(CFG.funcaoUrl || '').replace(/consulta-aluno\/?$/, 'rematricula');
   var TZ = 'America/Fortaleza';
+  // Dados vencidos: passou a hora da próxima atualização (com 5 min de folga)
+  // e a última consulta deste aparelho foi há mais de 30 min. A segunda regra
+  // evita pedir a data de novo, em círculo, se a cópia da escola atrasar.
+  var FOLGA_ATRASO = 5 * 60000;
+  var FOLGA_CONSULTA = 30 * 60000;
 
   var $ = function (id) { return document.getElementById(id); };
-  var estado = { dados: null, eventoInstalar: null, info: null, remat: null, rematAguardando: false };
+  var estado = { dados: null, eventoInstalar: null, info: null, remat: null, rematAguardando: false, semConexao: false, reg: null };
 
   // ── Armazenamento (pode falhar em janela anônima: tudo protegido) ────────
   var guarda = {
@@ -65,6 +78,45 @@
     d.versao = 2;
     return d;
   }
+
+  // ── Dados vencidos (etapa 40) ────────────────────────────────────────────
+  function semInternet() { return navigator.onLine === false; }
+
+  function dadosVencidos(d) {
+    if (!d || !d.proxima_atualizacao) return false;
+    var prox = new Date(d.proxima_atualizacao).getTime();
+    if (isNaN(prox) || Date.now() <= prox + FOLGA_ATRASO) return false;
+    // Dados guardados antes desta versão não têm _consultado_em: contam como vencidos.
+    var cons = new Date(d._consultado_em || 0).getTime() || 0;
+    return Date.now() - cons > FOLGA_CONSULTA;
+  }
+
+  // Ponto único de entrada com dados guardados: vencidos + internet = bloqueio.
+  function abrirComDados(d) {
+    if (dadosVencidos(d) && !semInternet()) { pedirAtualizacao(); return; }
+    estado.dados = d;
+    mostrarPainel(d);
+  }
+
+  function pedirAtualizacao() {
+    estado.semConexao = false;
+    estado.dados = null; window.PORTAL_DADOS = null;
+    $('turmas').textContent = '';
+    $('aviso-instalar').hidden = true;
+    $('toast').hidden = true;
+    mostrarEntrar('Há informações novas no portal. Para ver suas notas e sua frequência atualizadas, digite sua data de nascimento.');
+  }
+
+  // Ao voltar para o app (ele pode ter ficado dias aberto em segundo plano)
+  // e quando a internet volta.
+  function reavaliar() {
+    if (document.visibilityState === 'hidden') return;
+    if (estado.reg) estado.reg.update().catch(function () { /* sem internet */ });
+    if ($('tela-painel').hidden || !estado.dados || semInternet()) return;
+    if (dadosVencidos(estado.dados)) pedirAtualizacao();
+  }
+  document.addEventListener('visibilitychange', reavaliar);
+  window.addEventListener('online', reavaliar);
 
   // ── Construção de elementos (texto sempre como texto) ────────────────────
   function h(tag, attrs) {
@@ -197,6 +249,24 @@
     consultar(codigo, nasc, $('campo-manter').checked);
   });
 
+  // Sem conexão com o servidor: se este aparelho tem os dados deste código
+  // guardados, oferece abri-los (com o aviso de que são antigos).
+  function oferecerGuardados(codigo) {
+    var guardados = lerDadosSalvos();
+    if (!guardados || !guardados.aluno || String(guardados.aluno.codigo) !== String(codigo)) return;
+    var g = fmtMomento(guardados.gerado_em);
+    var b = h('button', { class: 'botao botao-pequeno', type: 'button',
+      text: 'Ver as informações guardadas' + (g ? ' (de ' + g.dia + ')' : '') });
+    b.addEventListener('click', function () {
+      estado.semConexao = true;
+      estado.dados = guardados;
+      mostrarPainel(guardados);
+    });
+    var p = $('entrar-erro');
+    p.appendChild(document.createTextNode(' '));
+    p.appendChild(b);
+  }
+
   function consultar(codigo, nascimento, manter) {
     var botao = $('botao-entrar');
     botao.disabled = true; botao.classList.add('carregando');
@@ -222,8 +292,10 @@
         if (res.status === 200 && j.ok && j.dados) {
           $('campo-nascimento').value = '';
           normalizarDados(j.dados);
+          j.dados._consultado_em = new Date().toISOString();
           salvarDados(j.dados, manter);
           estado.dados = j.dados;
+          estado.semConexao = false;
           mostrarPainel(j.dados);
           // Rematrícula aberta: já entra também nela, com os mesmos dados.
           rematEntrarAposConsulta(codigo, nascimento);
@@ -240,6 +312,7 @@
         erroGeral(navigator.onLine === false
           ? 'Você está sem internet. Conecte-se e tente de novo.'
           : 'Não foi possível falar com o servidor. Verifique sua internet e tente de novo.');
+        oferecerGuardados(codigo);
       });
   }
 
@@ -268,9 +341,18 @@
       aviso.hidden = false;
     } else aviso.hidden = true;
 
-    // Dados velhos
-    var velho = d.proxima_atualizacao && Date.now() > new Date(d.proxima_atualizacao).getTime() + 5 * 60000;
-    $('aviso-desatualizado').hidden = !velho;
+    // Dados vencidos: com internet o aluno nem chega aqui (abrirComDados).
+    // Só aparecem sem conexão, com a data deles e sem o botão Atualizar.
+    var vencidos = dadosVencidos(d);
+    var semRede = estado.semConexao || semInternet();
+    var avisoVelho = $('aviso-desatualizado');
+    avisoVelho.hidden = !vencidos;
+    if (vencidos) {
+      avisoVelho.querySelector('span').textContent = semRede
+        ? 'Sem conexão: estas informações são de ' + (g ? g.dia + ' às ' + g.hora : 'antes') + ' e podem estar desatualizadas. Quando a internet voltar, digite sua data de nascimento para ver as mais recentes.'
+        : 'Há dados mais recentes. Digite sua data de nascimento de novo para atualizar.';
+      $('botao-atualizar').hidden = semRede;
+    }
 
     // Turmas
     var cont = $('turmas');
@@ -1049,6 +1131,7 @@
     guarda.apagar(CHAVE_DADOS);
     guarda.apagar(CHAVE_CODIGO);
     estado.dados = null; window.PORTAL_DADOS = null;
+    estado.semConexao = false;
     $('turmas').textContent = '';
     $('campo-codigo').value = '';
     $('campo-nascimento').value = '';
@@ -1112,27 +1195,41 @@
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     {
-      // Só recarrega quando o aluno pediu a versão nova. Na primeira visita o
-      // service worker também assume a página (controllerchange), e recarregar
-      // ali apagaria o que estava sendo digitado.
-      var pediuAtualizacao = false, recarregando = false;
-      navigator.serviceWorker.addEventListener('controllerchange', function () {
-        if (!pediuAtualizacao || recarregando) return;
+      // Etapa 40: a versão nova entra sozinha (o sw.js faz skipWaiting) e a
+      // página recarrega na hora. Exceções: primeira visita (o service worker
+      // só passa a cuidar da página) e aluno digitando ou na rematrícula; aí
+      // aparece um aviso com o botão Recarregar, para não perder o que digitou.
+      var tinhaControlador = !!navigator.serviceWorker.controller;
+      var recarregando = false, tempoAviso = null;
+      var recarregar = function () {
+        if (recarregando) return;
         recarregando = true; window.location.reload();
+      };
+      var podeRecarregarJa = function () {
+        if (!$('tela-remat').hidden) return false;
+        if (!$('tela-entrar').hidden && $('campo-nascimento').value.trim()) return false;
+        var rn = $('remat-nasc');
+        if (rn && rn.value.trim()) return false;
+        return true;
+      };
+      navigator.serviceWorker.addEventListener('controllerchange', function () {
+        if (!tinhaControlador) { tinhaControlador = true; return; }
+        clearTimeout(tempoAviso);
+        if (podeRecarregarJa()) recarregar();
+        else toast('O portal foi atualizado.', 'Recarregar', recarregar);
       });
-      navigator.serviceWorker.register('sw.js').then(function (reg) {
-        function oferecer(sw) {
-          toast('Há uma nova versão do portal.', 'Atualizar', function () {
-            pediuAtualizacao = true; sw.postMessage({ tipo: 'ATUALIZAR' });
-          });
-        }
-        if (reg.waiting && navigator.serviceWorker.controller) oferecer(reg.waiting);
+      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
+        estado.reg = reg;
+        // Versão baixada antes desta (ainda esperando o toque em "Atualizar"): entra já.
+        if (reg.waiting && navigator.serviceWorker.controller) reg.waiting.postMessage({ tipo: 'ATUALIZAR' });
         reg.addEventListener('updatefound', function () {
-          var novo = reg.installing; if (!novo) return;
-          novo.addEventListener('statechange', function () {
-            if (novo.state === 'installed' && navigator.serviceWorker.controller) oferecer(novo);
-          });
+          if (!navigator.serviceWorker.controller) return;
+          toast('Atualizando o portal…');
+          // Se o download falhar (internet caiu), o aviso some sozinho.
+          clearTimeout(tempoAviso);
+          tempoAviso = setTimeout(function () { if (!recarregando) $('toast').hidden = true; }, 20000);
         });
+        reg.update().catch(function () { /* sem internet */ });
       }).catch(function () { /* sem PWA: o portal funciona normalmente */ });
     }
   }
@@ -1140,7 +1237,7 @@
   // ── Início ───────────────────────────────────────────────────────────────
   estado.info = lerInfoGuardada();
   var salvos = lerDadosSalvos();
-  if (salvos) { estado.dados = salvos; mostrarPainel(salvos); }
+  if (salvos) abrirComDados(salvos);
   else mostrarEntrar();
   carregarInfo();
 })();
