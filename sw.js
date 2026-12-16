@@ -11,7 +11,7 @@
    "Atualizar") e os arquivos são baixados direto do servidor, sem passar
    pelo cache do navegador (senão a versão nova podia guardar arquivos velhos).
    ============================================================================= */
-var VERSAO = 'portal-v1.4.0';
+var VERSAO = 'portal-v1.5.0';
 var ARQUIVOS = [
   './',
   'index.html',
