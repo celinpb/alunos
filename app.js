@@ -11,6 +11,12 @@
    - A checagem também roda quando o app volta do segundo plano.
    - Versão nova do portal entra sozinha e a página recarrega (se o aluno não
      estiver digitando nada).
+
+   Etapa 48 (16/12/2026):
+   - Desistente (turma concluída, retido por faltas): o cartão da turma não
+     mostra notas, só o aviso de procurar o nivelamento.
+   - Comentários: "Etapa 1", "Etapa 2" e "Etapa final", venha a etapa
+     gravada como "1" ou como "Etapa 1".
    ============================================================================= */
 (function () {
   'use strict';
@@ -408,8 +414,17 @@
     PENDENTE: ['Notas pendentes', 'selo-neutro'],
   };
 
+  // Etapa 48: turma concluída com "Retido por faltas" = desistente.
+  function ehDesistente(t) {
+    return !!t.desistente ||
+      (!!t.matricula && t.matricula.situacao === 'CONCLUIDA' && t.resultado === 'RETIDO_FALTAS');
+  }
+  var TEXTO_DESISTENTE = 'Sua frequência ficou abaixo de 75%, por isso você foi considerado(a) desistente nesta turma e as notas não são exibidas. ' +
+    'Para voltar a estudar no CELINPB, participe do processo de nivelamento no início do próximo semestre.';
+
   function cartaoTurma(t, i) {
     var andamento = emAndamento(t);
+    var desistente = ehDesistente(t);
     var selo = andamento
       ? h('span', { class: 'selo selo-neutro', text: 'Em andamento' })
       : (RESULTADOS[t.resultado] ? h('span', { class: 'selo ' + RESULTADOS[t.resultado][1], text: RESULTADOS[t.resultado][0] }) : null);
@@ -418,8 +433,10 @@
     var grupo = 'turma-' + i;
     var art = h('article', { class: 'turma', id: 'turma-' + i, 'aria-labelledby': 'titulo-turma-' + i },
       cabecalhoTurma(t, selo),
+      desistente ? h('div', { class: 'aviso aviso-erro turma-aviso' },
+        h('b', { text: 'Aluno(a) desistente' }), h('span', { text: TEXTO_DESISTENTE })) : null,
       secao(grupo, 'Frequência', resumoFrequencia(t), corpoFrequencia(t), true),
-      secao(grupo, 'Notas', resumoNotas(t), corpoNotas(t)),
+      desistente ? null : secao(grupo, 'Notas', resumoNotas(t), corpoNotas(t)),
       (t.comentarios && t.comentarios.length)
         ? secao(grupo, 'Comentários do professor', plural(t.comentarios.length, 'comentário', 'comentários'), corpoComentarios(t)) : null,
       contarMateriais(t) ? secao(grupo, 'Materiais', plural(contarMateriais(t), 'item', 'itens'), corpoMateriais(t)) : null,
@@ -472,9 +489,12 @@
         ? h('p', { class: 'freq-msg' }, 'Você ainda pode faltar ', h('strong', { text: plural(f.faltas_restantes, 'aula', 'aulas') }), ' até o fim do semestre sem ficar abaixo de 75%.')
         : h('p', { class: 'freq-msg ruim' }, 'Você já usou todas as faltas permitidas. Uma nova falta deixa sua frequência abaixo de 75%.');
     }
-    bloco.appendChild(msg || null);
+    // Etapa 48: appendChild(null) dava erro e sumia com o painel (turma sem
+    // calendário ou sem aulas). Só acrescenta o que existe.
+    if (msg) bloco.appendChild(msg);
 
-    bloco.appendChild(pontosAulas(t));
+    var pontos = pontosAulas(t);
+    if (pontos) bloco.appendChild(pontos);
 
     var reg = f.aulas_registradas || 0;
     bloco.appendChild(h('div', { class: 'contagens' },
@@ -567,8 +587,15 @@
   // ── Comentários ──────────────────────────────────────────────────────────
   function corpoComentarios(t) {
     return t.comentarios.map(function (c) {
-      return h('div', { class: 'comentario' }, h('span', { text: 'Etapa ' + c.etapa }), h('p', { text: c.texto }));
+      return h('div', { class: 'comentario' }, h('span', { text: rotuloEtapa(c.etapa) }), h('p', { text: c.texto }));
     });
+  }
+
+  // O SGE grava "Etapa 1", "Etapa 2" e "Etapa Final" (dados antigos: "1", "2", "F").
+  function rotuloEtapa(e) {
+    var x = String(e || '').replace(/^\s*etapa\s*/i, '').trim();
+    if (/^(f|final)$/i.test(x)) return 'Etapa final';
+    return x ? 'Etapa ' + x : 'Comentário';
   }
 
   // ── Materiais (etapa 31) ─────────────────────────────────────────────────
@@ -669,9 +696,14 @@
     });
     $('bloco-eventos').hidden = !ev.length;
 
-    var es = d.escola || {}, c = $('contato-escola'); c.textContent = '';
-    if (emailValido(es.email)) c.appendChild(h('a', { href: 'mailto:' + es.email, text: es.email }));
-    if (es.telefone) c.appendChild(h('a', { href: 'tel:' + String(es.telefone).replace(/[^\d+]/g, ''), text: es.telefone }));
+    // Etapa 48: o parágrafo contato-escola pode estar comentado no index.html;
+    // sem ele, o erro aqui impedia o quadro de rematrícula e os manuais.
+    var es = d.escola || {}, c = $('contato-escola');
+    if (c) {
+      c.textContent = '';
+      if (emailValido(es.email)) c.appendChild(h('a', { href: 'mailto:' + es.email, text: es.email }));
+      if (es.telefone) c.appendChild(h('a', { href: 'tel:' + String(es.telefone).replace(/[^\d+]/g, ''), text: es.telefone }));
+    }
     $('rodape-versao').textContent = 'Portal do Aluno ' + (es.sigla || 'CELINPB') + ' · versão ' + (CFG.versao || '');
   }
 
