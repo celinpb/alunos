@@ -101,6 +101,7 @@ button, input { font: inherit; color: inherit; }
 .aviso { padding: 12px 14px; border-radius: var(--raio-m); font-size: 15px; }
 .aviso-erro { background: var(--ruim-fundo); color: var(--ruim); }
 .aviso-info { background: var(--info-fundo); color: var(--texto); }
+.turma-aviso { margin: 0 18px 16px; display: flex; flex-direction: column; gap: 4px; }
 .aviso-atencao { background: var(--atencao-fundo); color: var(--texto); }
 .aviso-acao { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; justify-content: space-between; }
 .aviso-acao > span:first-child { flex: 1 1 200px; }
