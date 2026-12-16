@@ -3,6 +3,10 @@
    Monta o boletim a partir dos dados já consultados (nenhuma chamada nova ao
    servidor). Procura os dados: na sessão desta aba → no aparelho → na aba
    do portal que abriu esta.
+
+   Etapa 48 (16/12/2026): estágio para se matricular no próximo semestre;
+   desistente (turma concluída, retido por faltas) sem notas e com o aviso do
+   nivelamento; comentários "Etapa 1 / 2 / final".
    ============================================================================= */
 (function () {
   'use strict';
@@ -59,6 +63,13 @@
     return d;
   }
 
+  // O SGE grava "Etapa 1", "Etapa 2" e "Etapa Final" (dados antigos: "1", "2", "F").
+  function rotuloEtapa(e) {
+    var x = String(e || '').replace(/^\s*etapa\s*/i, '').trim();
+    if (/^(f|final)$/i.test(x)) return 'etapa final';
+    return x ? 'etapa ' + x : 'sem etapa';
+  }
+
   function voltar() {
     if (window.opener) { window.close(); return; }
     if (history.length > 1) history.back(); else location.href = './';
@@ -110,7 +121,11 @@
         r ? h('span', { class: 'res ' + r[1], text: r[0] }) : null,
         info ? h('p', { text: info }) : null));
 
-    var avs = t.avaliacoes || [];
+    // Etapa 48: desistente não vê nenhuma nota.
+    var desistente = !!t.desistente ||
+      (!!t.matricula && t.matricula.situacao === 'CONCLUIDA' && t.resultado === 'RETIDO_FALTAS');
+
+    var avs = desistente ? [] : (t.avaliacoes || []);
     if (avs.length) {
       var maxNotas = Math.max.apply(null, avs.map(function (a) { return (a.notas || []).length; }));
       var cab = [h('th', { text: 'Componente' })];
@@ -136,9 +151,26 @@
       h('span', { text: 'Justificadas: ' + (f.justificadas || 0) }),
       h('span', { text: 'Aulas registradas: ' + (f.aulas_registradas || 0) + (f.aulas_previstas ? ' de ' + f.aulas_previstas : '') })));
 
+    // Etapa 48: estágio do próximo semestre (sem dizer o motivo da indicação)
+    if (desistente) {
+      bloco.appendChild(h('div', { class: 'aviso-b aviso-ruim' },
+        h('b', { text: 'Aluno(a) desistente' }),
+        h('p', { text: 'Sua frequência ficou abaixo de 75%, por isso você foi considerado(a) desistente nesta turma e as notas não são exibidas. ' +
+          'Para voltar a estudar no CELINPB, participe do processo de nivelamento no início do próximo semestre.' })));
+    } else if (t.proximo_estagio && t.proximo_estagio.curso) {
+      var pe = t.proximo_estagio;
+      bloco.appendChild(h('div', { class: 'aviso-b aviso-prox' },
+        h('span', { text: 'Estágio para se matricular no próximo semestre' }),
+        h('b', { text: (pe.idioma && tu.idioma && pe.idioma !== tu.idioma ? pe.idioma + ': ' : '') + pe.curso })));
+    } else if (t.matricula && t.matricula.situacao === 'ATIVA') {
+      bloco.appendChild(h('div', { class: 'aviso-b' },
+        h('span', { text: 'Estágio para se matricular no próximo semestre' }),
+        h('p', { text: 'Será indicado aqui quando a turma for concluída.' })));
+    }
+
     if (t.comentarios && t.comentarios.length) {
       bloco.appendChild(h('div', { class: 'coms' }, t.comentarios.map(function (c) {
-        return h('p', null, h('span', { text: 'Comentário do professor, etapa ' + c.etapa }), c.texto);
+        return h('p', null, h('span', { text: 'Comentário do professor, ' + rotuloEtapa(c.etapa) }), c.texto);
       })));
     }
     folha.appendChild(bloco);
