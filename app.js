@@ -976,7 +976,15 @@
     switch (s.status) {
       case 'aguardando_conclusao': txt = 'Recebida. Ela é analisada assim que a coordenação fechar o resultado da sua turma.' + res; break;
       case 'deferida': txt = 'Sua vaga na turma ' + ((s.turma && s.turma.codigo) || '') + ' está garantida. Guarde o comprovante.'; break;
-      case 'lista_espera': txt = 'A turma lotou. Se abrir vaga, a escola chama pela ordem da lista. A lista de espera não garante vaga.'; break;
+      case 'lista_espera':
+        // Etapa 52: aparece já depois do cruzamento, com o período ainda aberto.
+        if (s.tipo !== 'retardatario' && fasePeriodo(p) === 'rematricula') {
+          var ate = p.rematricula && p.rematricula.fim ? fmtDiaHora(p.rematricula.fim) : '';
+          txt = 'Esta turma lotou e você está na lista de espera, que não garante vaga. Se preferir, escolha outra turma com vagas' +
+            (ate ? ' até ' + ate : '') + '. Ao trocar, você perde o seu lugar nesta lista.' + res;
+          break;
+        }
+        txt = 'A turma lotou. Se abrir vaga, a escola chama pela ordem da lista. A lista de espera não garante vaga.'; break;
       case 'indeferida': txt = s.motivo || 'Procure a secretaria.'; break;
       case 'pendente': txt = s.motivo || 'Em análise. Procure a secretaria.'; break;
       default: txt = 'Recebida em ' + fmtDataHora(s.enviada_em) + '.' + res;
@@ -1009,7 +1017,8 @@
         h('p', { class: 'remat-sol-txt', text: textoSolicitacao(s, p) })));
     }
     var acoes = h('div', { class: 'remat-acoes' });
-    if (o.pode_escolher) acoes.appendChild(botaoAcao(s ? 'Trocar de turma' : 'Escolher turma', s ? 'botao-contorno' : 'botao-pequeno', function (e) { abrirEscolhaAtualizada(o, e.currentTarget); }));
+    if (o.pode_escolher) acoes.appendChild(botaoAcao(!s ? 'Escolher turma' : s.status === 'lista_espera' ? 'Escolher outra turma' : 'Trocar de turma',
+      s && s.status !== 'lista_espera' ? 'botao-contorno' : 'botao-pequeno', function (e) { abrirEscolhaAtualizada(o, e.currentTarget); }));
     if (s) acoes.appendChild(botaoAcao('Comprovante', 'botao-contorno', function () { abrirComprovante(o.matricula_id, false); }));
     if (s && periodoAberto(p) && ['deferida', 'indeferida'].indexOf(s.status) === -1) {
       acoes.appendChild(botaoAcao('Cancelar', 'botao-fantasma', function () { cancelarRemat(o); }));
