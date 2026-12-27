@@ -1009,7 +1009,7 @@
         h('p', { class: 'remat-sol-txt', text: textoSolicitacao(s, p) })));
     }
     var acoes = h('div', { class: 'remat-acoes' });
-    if (o.pode_escolher) acoes.appendChild(botaoAcao(s ? 'Trocar de turma' : 'Escolher turma', s ? 'botao-contorno' : 'botao-pequeno', function () { abrirEscolha(o); }));
+    if (o.pode_escolher) acoes.appendChild(botaoAcao(s ? 'Trocar de turma' : 'Escolher turma', s ? 'botao-contorno' : 'botao-pequeno', function (e) { abrirEscolhaAtualizada(o, e.currentTarget); }));
     if (s) acoes.appendChild(botaoAcao('Comprovante', 'botao-contorno', function () { abrirComprovante(o.matricula_id, false); }));
     if (s && periodoAberto(p) && ['deferida', 'indeferida'].indexOf(s.status) === -1) {
       acoes.appendChild(botaoAcao('Cancelar', 'botao-fantasma', function () { cancelarRemat(o); }));
@@ -1052,6 +1052,30 @@
     return ((estado.remat && estado.remat.origens) || []).filter(function (o) { return o.matricula_id === id; })[0] || null;
   }
 
+  // Etapa 51: busca de novo antes de abrir, para mostrar as solicitações de
+  // agora. Sem internet, abre com o que já estava carregado.
+  function abrirEscolhaAtualizada(o, botao) {
+    botao.disabled = true;
+    rematAcao('situacao').then(function (j) {
+      if (!j) return; // sessão expirada: a tela já pede a data de nascimento
+      var atual = origemPorId(o.matricula_id);
+      if (atual && atual.pode_escolher) abrirEscolha(atual); else desenharRemat();
+    }, function () { botao.disabled = false; abrirEscolha(o); });
+  }
+
+  // Etapa 51: números da turma. Tantos pedidos quanto vagas (ou mais) não é
+  // "lotada" (isso só o cruzamento define), mas também não é "com vagas".
+  function numeroDe(v) { return v === null || v === undefined || v === '' || isNaN(v) ? null : Number(v); }
+  function textoVagas(op) {
+    var v = numeroDe(op.vagas), n = numeroDe(op.solicitacoes);
+    return [v === null ? null : plural(v, 'vaga', 'vagas'),
+            n === null ? null : plural(n, 'solicitação', 'solicitações')].filter(Boolean).join(' · ');
+  }
+  function muitaProcura(op) {
+    var v = numeroDe(op.vagas), n = numeroDe(op.solicitacoes);
+    return !op.lotada && v !== null && n !== null && n >= v;
+  }
+
   function abrirEscolha(o) {
     var p = periodoAtual(), d = o.destino || {}, s = o.solicitacao, tu = o.turma || {};
     var rot = p && p.semestre && p.semestre.rotulo ? ' ' + p.semestre.rotulo : '';
@@ -1086,10 +1110,13 @@
         var radio = h('input', { type: 'radio', name: 'turma', value: op.id, checked: !!(s && s.turma && s.turma.id === op.id) });
         grupo.appendChild(h('label', { class: 'opcao' + (op.lotada ? ' opcao-lotada' : '') }, radio,
           h('span', { class: 'opcao-txt' },
-            h('span', { class: 'opcao-dias', text: dias }),
+            h('span', { class: 'opcao-topo' },
+              h('span', { class: 'opcao-dias', text: dias }),
+              h('span', { class: 'selo ' + (op.lotada || muitaProcura(op) ? 'selo-atencao' : 'selo-ok'),
+                          text: op.lotada ? 'Lotada: lista de espera' : muitaProcura(op) ? 'Muita procura' : 'Com vagas' })),
             h('span', { class: 'opcao-hora', text: [op.horario, mod].filter(Boolean).join(' · ') }),
-            h('span', { class: 'turma-cod', text: 'Turma ' + op.codigo })),
-          h('span', { class: 'selo ' + (op.lotada ? 'selo-atencao' : 'selo-ok'), text: op.lotada ? 'Lotada: lista de espera' : 'Com vagas' })));
+            textoVagas(op) ? h('span', { class: 'opcao-vagas', text: textoVagas(op) }) : null,
+            h('span', { class: 'turma-cod', text: 'Turma ' + op.codigo }))));
       });
       form.appendChild(grupo);
     });
@@ -1098,11 +1125,12 @@
     var botao = h('button', { class: 'botao botao-principal', type: 'submit' },
       h('span', { class: 'botao-texto', text: 'Enviar rematrícula' }), h('span', { class: 'giro', 'aria-hidden': 'true' }));
     form.appendChild(nota); form.appendChild(erro); form.appendChild(botao);
-    form.appendChild(h('p', { class: 'regra', text: '"Com vagas" e "lotada" mostram a situação de agora. As vagas são distribuídas no cruzamento, depois do fechamento das turmas: primeiro o público prioritário, depois pela ordem de envio. A lista de espera não garante vaga.' }));
+    form.appendChild(h('p', { class: 'regra', text: '"Vagas" é o total de vagas da turma. "Solicitações" são os pedidos já enviados, mesmo os que ainda não foram analisados; o número muda conforme os alunos enviam, trocam ou cancelam. As vagas são distribuídas no cruzamento, depois do fechamento das turmas: primeiro o público prioritário, depois pela ordem de envio. A lista de espera não garante vaga.' }));
     form.addEventListener('change', function () {
       var sel = form.querySelector('input[name="turma"]:checked');
       var op = sel && ops.filter(function (x) { return x.id === sel.value; })[0];
-      nota.textContent = op && op.lotada ? 'Esta turma está lotada agora: se continuar assim, você entra na lista de espera dela.' : '';
+      nota.textContent = op && op.lotada ? 'Esta turma está lotada agora: se continuar assim, você entra na lista de espera dela.'
+        : op && muitaProcura(op) ? 'Esta turma já recebeu solicitações para todas as vagas: você pode ficar na lista de espera.' : '';
       erro.hidden = true;
     });
     form.addEventListener('submit', function (e) {
